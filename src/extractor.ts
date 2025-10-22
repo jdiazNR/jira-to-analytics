@@ -4,6 +4,7 @@ import { JiraWorkItem } from './components/jira-work-item';
 import { getJson } from './components/jira-adapter';
 import {
   buildJiraSearchQueryUrl,
+  buildFirstJiraSearchQueryUrl,
   buildJiraGetProjectsUrl,
   buildJiraGetWorkflowsUrl,
   buildJQL,
@@ -39,6 +40,7 @@ class JiraExtractor {
   // If this function passes, it should imply a valid configuration setup
   async validate(): Promise<boolean> {
     const apiRootUrl = this.config.connection.url;
+    
     if (!apiRootUrl) {
       throw new Error('URL for extraction not set.');
     }
@@ -47,7 +49,7 @@ class JiraExtractor {
       throw new Error('Could not authenticate provided credentials.');
     }
     const jql = this.getJQL();
-    const queryUrl: string = this.getJiraIssuesQueryUrl(jql);
+    const queryUrl: string = this.getJiraFirstIssuesQueryUrl(jql);
 
     const testResponse: JiraApiIssueQueryResponse = await getJson(queryUrl, this.config.connection.auth);
     if (testResponse.errorMessages) {
@@ -58,7 +60,7 @@ class JiraExtractor {
       throw new Error(`No JIRA Issues found with the generated JQL:\n${jql}\nPlease modify your configuration.`);
     }
 
-    if (!testResponse.total) {
+    if (!testResponse.nextPageToken) {
       throw new Error(`Error calling JIRA API at the following url:\n${queryUrl}\n using JQL: ${jql}`);
     }
     return true;
@@ -78,9 +80,10 @@ class JiraExtractor {
       console.log(`Using the following JQL for extracting:\n${jql}\n`);
     }
 
-    const metadataQueryUrl: string = this.getJiraIssuesQueryUrl(jql);
-    const metadata: JiraApiIssueQueryResponse = await getJson(metadataQueryUrl, auth);
-    const totalJiraCount: number = metadata.total;
+    //const metadataQueryUrl: string = this.getJiraFirstIssuesQueryUrl(jql);
+    //const metadata: JiraApiIssueQueryResponse = await getJson(metadataQueryUrl, auth);
+    const totalJiraCount: number = await this.getTotalJiraCount(jql);
+
     if (totalJiraCount === 0) {
       throw new Error(`No stories found under search conditions using the following JQL:
         ${jql}
@@ -90,12 +93,17 @@ class JiraExtractor {
     const totalBatches: number = Math.ceil(totalJiraCount / batchSize);
     let jiraWorkItemsAccumulator: JiraWorkItem[] = [];
 
+    const issues: JiraApiIssue[] = await this.getIssuesFirstFromJira(jql, actualBatchSize);
+    const workItemBatch = issues.map(this.convertIssueToWorkItem);
+    jiraWorkItemsAccumulator.push(...workItemBatch);
+    let nextPageToken = '';
+
     hook(0);
-    for (let i = 0; i < totalBatches; i++) {
-      const start: number = i * actualBatchSize;
-      const issues: JiraApiIssue[] = await this.getIssuesFromJira(jql, start, actualBatchSize);
+    while (!await this.isLast(jql, nextPageToken, actualBatchSize)) {
+      const issues: JiraApiIssue[] = await this.getIssuesFromJira(jql, nextPageToken, actualBatchSize);
       const workItemBatch = issues.map(this.convertIssueToWorkItem);
       jiraWorkItemsAccumulator.push(...workItemBatch);
+      nextPageToken = await this.nextToken(jql, nextPageToken, actualBatchSize);
       hook(Math.max(actualBatchSize / totalJiraCount) * 100);
     }
     hook(100);
@@ -118,6 +126,46 @@ class JiraExtractor {
     return csv;
   };
 
+  private async getTotalJiraCount(jql: string): Promise<number> {
+    let metadataQueryUrl: string = this.getJiraFirstIssuesQueryUrl(jql, 50);
+    let metadata: JiraApiIssueQueryResponse = await getJson(metadataQueryUrl, this.config.connection.auth);
+    let nextPageToken: string = metadata.nextPageToken;
+    let totalIssues: number = metadata.issues.length;
+
+    while(!metadata.isLast) {
+      metadataQueryUrl = this.getJiraIssuesQueryUrl(jql, nextPageToken, 50);
+      metadata = await getJson(metadataQueryUrl, this.config.connection.auth);
+      totalIssues += metadata.issues.length;
+      nextPageToken = metadata.nextPageToken;
+    }
+    
+    return totalIssues;
+  }
+
+  private async isLast(jql: string, nextPageToken: string = '', batchsize: number = 50): Promise<boolean> {
+    const metadataQueryUrl = this.getJiraIssuesQueryUrl(jql, nextPageToken, batchsize);
+    const metadata = await getJson(metadataQueryUrl, this.config.connection.auth);
+    
+    return metadata.isLast;
+  }
+
+  private async nextToken(jql: string, nextPageToken: string = '', batchsize: number = 50): Promise<string> {
+    const metadataQueryUrl = this.getJiraIssuesQueryUrl(jql, nextPageToken, batchsize);
+    const metadata = await getJson(metadataQueryUrl, this.config.connection.auth);
+
+    return metadata.nextPageToken;
+  }
+
+  private async getIssuesFirstFromJira(jql, batchSize): Promise<JiraApiIssue[]> {
+    const queryUrl = this.getJiraFirstIssuesQueryUrl(jql, batchSize);
+    const auth = this.config.connection.auth;
+    const json: JiraApiIssueQueryResponse = await getJson(queryUrl, auth);
+    if (!json.issues) {
+      throw new Error('Could not retrieve issues from object');
+    }
+    return json.issues;
+  }
+
   private async getIssuesFromJira(jql, startIndex, batchSize): Promise<JiraApiIssue[]> {
     const queryUrl = this.getJiraIssuesQueryUrl(jql, startIndex, batchSize);
     const auth = this.config.connection.auth;
@@ -128,13 +176,24 @@ class JiraExtractor {
     return json.issues;
   }
 
-  private getJiraIssuesQueryUrl(jql: string, startIndex: number = 0, batchSize: number = 1): string {
+  private getJiraFirstIssuesQueryUrl(jql: string, batchSize: number = 1): string {
+    const apiRootUrl = this.config.connection.url;
+    const queryUrl: string = buildFirstJiraSearchQueryUrl(
+      {
+        apiRootUrl,
+        jql,
+        batchSize: batchSize,
+      });
+    return queryUrl;
+  }
+
+  private getJiraIssuesQueryUrl(jql: string, nextPageToken: string = null, batchSize: number = 1): string {
     const apiRootUrl = this.config.connection.url;
     const queryUrl: string = buildJiraSearchQueryUrl(
       {
         apiRootUrl,
         jql,
-        startIndex: startIndex,
+        nextPageToken: nextPageToken,
         batchSize: batchSize,
       });
     return queryUrl;

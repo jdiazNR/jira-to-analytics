@@ -23,10 +23,13 @@ export interface JiraApiIssue {
 
 export interface JiraApiIssueQueryResponse {
   issues: Array<JiraApiIssue>;
+  nextPageToken?: string;
+  isLast: boolean;
+  errorMessages?: Array<string>;
+  //deprecated
   startAt: number;
   maxResult: number;
   total: number;
-  errorMessages?: Array<string>;
 };
 
 export interface JiraApiWorkflowStatuses {

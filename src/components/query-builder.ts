@@ -9,12 +9,12 @@ export interface JQLOptions {
 
 export interface QueryBuilderOptions {
   apiRootUrl: string;
-  startIndex: number;
+  nextPageToken?: string;
   batchSize: number;
   jql: string;
 };
 
-const buildApiUrl = (rootUrl) => `${rootUrl}/rest/api/latest`;
+const buildApiUrl = (rootUrl) => `${rootUrl}/rest/api/3`;
 
 const formatDate = (date: Date): string => `${date.getUTCFullYear()}/${date.getUTCMonth() + 1}/${date.getUTCDate()}`;
 
@@ -76,8 +76,13 @@ const buildJQL = (options: JQLOptions): string => {
   return jql;
 };
 
-const buildJiraSearchQueryUrl = ({ apiRootUrl, startIndex, batchSize, jql}: QueryBuilderOptions): string => {
-  const query = `${buildApiUrl(apiRootUrl)}/search?jql=${encodeURIComponent(jql)}&startAt=${startIndex}&maxResults=${batchSize}&expand=changelog`;
+const buildFirstJiraSearchQueryUrl = ({ apiRootUrl, batchSize, jql}: QueryBuilderOptions): string => {
+  const query = `${buildApiUrl(apiRootUrl)}/search/jql?jql=${encodeURIComponent(jql)}&maxResults=${batchSize}&fields=*all&expand=changelog`;
+  return query;
+};
+
+const buildJiraSearchQueryUrl = ({ apiRootUrl, nextPageToken, batchSize, jql}: QueryBuilderOptions): string => {
+  const query = `${buildApiUrl(apiRootUrl)}/search/jql?jql=${encodeURIComponent(jql)}&nextPageToken=${nextPageToken}&maxResults=${batchSize}&fields=*all&expand=changelog`;
   return query;
 };
 
@@ -94,6 +99,7 @@ const buildJiraGetWorkflowsUrl = (project: string, apiRootUrl: string): string =
 export {
   buildJQL,
   buildJiraSearchQueryUrl,
+  buildFirstJiraSearchQueryUrl,
   buildJiraGetProjectsUrl,
   buildJiraGetWorkflowsUrl,
 };
