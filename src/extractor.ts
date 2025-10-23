@@ -6,15 +6,12 @@ import {
   buildJiraSearchQueryUrl,
   buildFirstJiraSearchQueryUrl,
   buildJiraGetProjectsUrl,
-  buildJiraGetWorkflowsUrl,
   buildJQL,
   buildJiraApproximateCountUrl,
 } from './components/query-builder';
 import {
   JiraExtractorConfig,
   JiraApiIssue,
-  JiraApiWorkflow,
-  JiraApiError,
   JiraApiIssueQueryResponse,
   JiraApiApproximateCountResponse,
   Auth,
@@ -71,19 +68,13 @@ class JiraExtractor {
   async extractAll(statusHook = ((n: number) => null), debug: boolean = false): Promise<JiraWorkItem[]> {
     await this.validate();
 
-    const config: JiraExtractorConfig = this.config;
-    const hook = statusHook;
-    const apiRootUrl: string = config.connection.url;
-    const auth: Auth = config.connection.auth;
-    const batchSize: number = config.batchSize || 25;
+    const batchSize: number = this.config.batchSize || 25;
     const jql: string = this.getJQL();
 
     if (debug) {
       console.log(`Using the following JQL for extracting:\n${jql}\n`);
     }
 
-    //const metadataQueryUrl: string = this.getJiraFirstIssuesQueryUrl(jql);
-    //const metadata: JiraApiIssueQueryResponse = await getJson(metadataQueryUrl, auth);
     const totalJiraCount: number = await this.getTotalJiraCount(jql);
 
     if (totalJiraCount === 0) {
@@ -91,85 +82,95 @@ class JiraExtractor {
         ${jql}
         Please check your configuration.`);
     }
+    
     const actualBatchSize: number = batchSize === 0 ? totalJiraCount : batchSize;
-    const totalBatches: number = Math.ceil(totalJiraCount / batchSize);
     let jiraWorkItemsAccumulator: JiraWorkItem[] = [];
 
-    const issues: JiraApiIssue[] = await this.getIssuesFirstFromJira(jql, actualBatchSize);
-    const workItemBatch = issues.map(this.convertIssueToWorkItem);
-    jiraWorkItemsAccumulator.push(...workItemBatch);
-    let nextPageToken = '';
+    // Get first batch
+    let currentResponse: JiraApiIssueQueryResponse = await this.getIssuesFirstFromJiraWithMetadata(jql, actualBatchSize);
+    jiraWorkItemsAccumulator.push(...currentResponse.issues.map(this.convertIssueToWorkItem));
+    
+    let processedCount = currentResponse.issues.length;
+    statusHook(Math.floor((processedCount / totalJiraCount) * 100));
 
-    hook(0);
-    while (!await this.isLast(jql, nextPageToken, actualBatchSize)) {
-      const issues: JiraApiIssue[] = await this.getIssuesFromJira(jql, nextPageToken, actualBatchSize);
-      const workItemBatch = issues.map(this.convertIssueToWorkItem);
-      jiraWorkItemsAccumulator.push(...workItemBatch);
-      nextPageToken = await this.nextToken(jql, nextPageToken, actualBatchSize);
-      hook(Math.max(actualBatchSize / totalJiraCount) * 100);
+    // Get remaining batches
+    while (!currentResponse.isLast) {
+      currentResponse = await this.getIssuesFromJiraWithMetadata(jql, currentResponse.nextPageToken, actualBatchSize);
+      jiraWorkItemsAccumulator.push(...currentResponse.issues.map(this.convertIssueToWorkItem));
+      processedCount += currentResponse.issues.length;
+      statusHook(Math.floor((processedCount / totalJiraCount) * 100));
     }
-    hook(100);
+    statusHook(100);
 
-    // Privacy filters...hides name.
-    if (config.featureFlags && config.featureFlags['MaskName']) {
-      jiraWorkItemsAccumulator = jiraWorkItemsAccumulator.map(workItem => Object.assign({}, workItem, { name: '' }));
+    // Apply privacy filters if configured
+    if (this.config.featureFlags && this.config.featureFlags['MaskName']) {
+      jiraWorkItemsAccumulator.forEach(workItem => workItem.name = '');
     }
+    
     return jiraWorkItemsAccumulator;
-  };
+  }
 
-  toCSV(workItems: JiraWorkItem[], withHeader: boolean = true) {
-    let attributes = this.config.attributes || {};
-    let stages = Object.keys(this.config.workflow);
-    let config = this.config;
-
-    const header = `ID,Link,Name,${stages.join(',')},Type,${Object.keys(attributes).join(',')}${this.config.teams ? ',Team' : ''}`;
-    const body = workItems.map(item => item.toCSV(config)).reduce((res, cur) => `${res + cur}\n`, '');
-    const csv: string = `${header}\n${body}`;
-    return csv;
+  toCSV(workItems: JiraWorkItem[], withHeader: boolean = true): string {
+    const attributes = this.config.attributes || {};
+    const stages = Object.keys(this.config.workflow);
+    const attributeKeys = Object.keys(attributes);
+    
+    const header = `ID,Link,Name,${stages.join(',')},Type,${attributeKeys.join(',')}${this.config.teams ? ',Team' : ''}`;
+    const rows = withHeader ? [header] : [];
+    
+    for (const item of workItems) {
+      rows.push(item.toCSV(this.config));
+    }
+    
+    return rows.join('\n') + '\n';
   };
 
   private async getTotalJiraCount(jql: string): Promise<number> {
     const approximateCountUrl: string = buildJiraApproximateCountUrl(this.config.connection.url);
     const requestBody = { jql };
+    
+    try {
+      const response: JiraApiApproximateCountResponse = await postJson(approximateCountUrl, this.config.connection.auth, requestBody);
+      return response.count;
+    } catch (error) {
+      // Fallback to the old method if the new API is not available or fails
+      console.warn('Approximate count API failed, falling back to pagination method:', error.message);
+      return this.getTotalJiraCountFallback(jql);
+    }
+  }
+
+  private async getTotalJiraCountFallback(jql: string): Promise<number> {
+    let metadataQueryUrl: string = this.getJiraFirstIssuesQueryUrl(jql, 50);
+    let metadata: JiraApiIssueQueryResponse = await getJson(metadataQueryUrl, this.config.connection.auth);
+    let nextPageToken: string = metadata.nextPageToken;
+    let totalIssues: number = metadata.issues.length;
+
+    while (!metadata.isLast) {
+      metadataQueryUrl = this.getJiraIssuesQueryUrl(jql, nextPageToken, 50);
+      metadata = await getJson(metadataQueryUrl, this.config.connection.auth);
+      totalIssues += metadata.issues.length;
+      nextPageToken = metadata.nextPageToken;
+    }
+    
+    return totalIssues;
+  }  
   
-    const response: JiraApiApproximateCountResponse = await postJson(approximateCountUrl, this.config.connection.auth, requestBody);
-    
-    return response.count;
-    
-  }
-
-  private async isLast(jql: string, nextPageToken: string = '', batchsize: number = 50): Promise<boolean> {
-    const metadataQueryUrl = this.getJiraIssuesQueryUrl(jql, nextPageToken, batchsize);
-    const metadata = await getJson(metadataQueryUrl, this.config.connection.auth);
-    
-    return metadata.isLast;
-  }
-
-  private async nextToken(jql: string, nextPageToken: string = '', batchsize: number = 50): Promise<string> {
-    const metadataQueryUrl = this.getJiraIssuesQueryUrl(jql, nextPageToken, batchsize);
-    const metadata = await getJson(metadataQueryUrl, this.config.connection.auth);
-
-    return metadata.nextPageToken;
-  }
-
-  private async getIssuesFirstFromJira(jql, batchSize): Promise<JiraApiIssue[]> {
+  private async getIssuesFirstFromJiraWithMetadata(jql: string, batchSize: number): Promise<JiraApiIssueQueryResponse> {
     const queryUrl = this.getJiraFirstIssuesQueryUrl(jql, batchSize);
-    const auth = this.config.connection.auth;
-    const json: JiraApiIssueQueryResponse = await getJson(queryUrl, auth);
+    const json: JiraApiIssueQueryResponse = await getJson(queryUrl, this.config.connection.auth);
     if (!json.issues) {
       throw new Error('Could not retrieve issues from object');
     }
-    return json.issues;
+    return json;
   }
 
-  private async getIssuesFromJira(jql, startIndex, batchSize): Promise<JiraApiIssue[]> {
-    const queryUrl = this.getJiraIssuesQueryUrl(jql, startIndex, batchSize);
-    const auth = this.config.connection.auth;
-    const json: JiraApiIssueQueryResponse = await getJson(queryUrl, auth);
+  private async getIssuesFromJiraWithMetadata(jql: string, nextPageToken: string, batchSize: number): Promise<JiraApiIssueQueryResponse> {
+    const queryUrl = this.getJiraIssuesQueryUrl(jql, nextPageToken, batchSize);
+    const json: JiraApiIssueQueryResponse = await getJson(queryUrl, this.config.connection.auth);
     if (!json.issues) {
       throw new Error('Could not retrieve issues from object');
     }
-    return json.issues;
+    return json;
   }
 
   private getJiraFirstIssuesQueryUrl(jql: string, batchSize: number = 1): string {
