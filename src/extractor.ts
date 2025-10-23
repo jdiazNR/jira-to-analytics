@@ -1,13 +1,14 @@
 import { getStagingDates } from './components/staging-parser';
 import { getAttributes, parseAttributeArray } from './components/attribute-parser';
 import { JiraWorkItem } from './components/jira-work-item';
-import { getJson } from './components/jira-adapter';
+import { getJson, postJson } from './components/jira-adapter';
 import {
   buildJiraSearchQueryUrl,
   buildFirstJiraSearchQueryUrl,
   buildJiraGetProjectsUrl,
   buildJiraGetWorkflowsUrl,
   buildJQL,
+  buildJiraApproximateCountUrl,
 } from './components/query-builder';
 import {
   JiraExtractorConfig,
@@ -15,6 +16,7 @@ import {
   JiraApiWorkflow,
   JiraApiError,
   JiraApiIssueQueryResponse,
+  JiraApiApproximateCountResponse,
   Auth,
 } from './types';
 
@@ -127,19 +129,13 @@ class JiraExtractor {
   };
 
   private async getTotalJiraCount(jql: string): Promise<number> {
-    let metadataQueryUrl: string = this.getJiraFirstIssuesQueryUrl(jql, 50);
-    let metadata: JiraApiIssueQueryResponse = await getJson(metadataQueryUrl, this.config.connection.auth);
-    let nextPageToken: string = metadata.nextPageToken;
-    let totalIssues: number = metadata.issues.length;
-
-    while(!metadata.isLast) {
-      metadataQueryUrl = this.getJiraIssuesQueryUrl(jql, nextPageToken, 50);
-      metadata = await getJson(metadataQueryUrl, this.config.connection.auth);
-      totalIssues += metadata.issues.length;
-      nextPageToken = metadata.nextPageToken;
-    }
+    const approximateCountUrl: string = buildJiraApproximateCountUrl(this.config.connection.url);
+    const requestBody = { jql };
+  
+    const response: JiraApiApproximateCountResponse = await postJson(approximateCountUrl, this.config.connection.auth, requestBody);
     
-    return totalIssues;
+    return response.count;
+    
   }
 
   private async isLast(jql: string, nextPageToken: string = '', batchsize: number = 50): Promise<boolean> {

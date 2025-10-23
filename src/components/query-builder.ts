@@ -96,10 +96,16 @@ const buildJiraGetWorkflowsUrl = (project: string, apiRootUrl: string): string =
   return url;
 };
 
+const buildJiraApproximateCountUrl = (apiRootUrl: string): string => {
+  const url = `${buildApiUrl(apiRootUrl)}/search/approximate-count`;
+  return url;
+};
+
 export {
   buildJQL,
   buildJiraSearchQueryUrl,
   buildFirstJiraSearchQueryUrl,
   buildJiraGetProjectsUrl,
   buildJiraGetWorkflowsUrl,
+  buildJiraApproximateCountUrl,
 };

@@ -21,6 +21,10 @@ export interface JiraApiIssue {
   changelog: JiraApiIssueChangeLog;
 };
 
+export interface JiraApiApproximateCountResponse {
+  count: number;
+}
+
 export interface JiraApiIssueQueryResponse {
   issues: Array<JiraApiIssue>;
   nextPageToken?: string;
