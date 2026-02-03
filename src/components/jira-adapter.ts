@@ -69,7 +69,6 @@ const postAsync = async (options): Promise<any>  => {
   return new Promise((accept, reject) => {
     post(options, (error, response, body) => {
       if (error) {
-        console.log(`Error posting json to ${options.url}`);
         reject(new Error(error));
       } else {
         if (typeof body === 'string') {
@@ -87,7 +86,6 @@ const getAsync = async (options): Promise<any>  => {
   return new Promise((accept, reject) => {
     get(options, (error, response, body) => {
       if (error) {
-        console.log(`Error fetching json from ${options.url}`);
         reject(new Error(error));
       } else {
         if (typeof body === 'string') {

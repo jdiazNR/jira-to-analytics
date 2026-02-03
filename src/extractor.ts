@@ -51,6 +51,7 @@ class JiraExtractor {
     const queryUrl: string = this.getJiraFirstIssuesQueryUrl(jql);
 
     const testResponse: JiraApiIssueQueryResponse = await getJson(queryUrl, this.config.connection.auth);
+
     if (testResponse.errorMessages) {
       throw new Error(testResponse.errorMessages.join('\n'));
     }
@@ -89,7 +90,7 @@ class JiraExtractor {
     // Get first batch
     let currentResponse: JiraApiIssueQueryResponse = await this.getIssuesFirstFromJiraWithMetadata(jql, actualBatchSize);
     jiraWorkItemsAccumulator.push(...currentResponse.issues.map(this.convertIssueToWorkItem));
-    
+
     let processedCount = currentResponse.issues.length;
     statusHook(Math.floor((processedCount / totalJiraCount) * 100));
 
@@ -129,31 +130,11 @@ class JiraExtractor {
     const approximateCountUrl: string = buildJiraApproximateCountUrl(this.config.connection.url);
     const requestBody = { jql };
     
-    try {
-      const response: JiraApiApproximateCountResponse = await postJson(approximateCountUrl, this.config.connection.auth, requestBody);
-      return response.count;
-    } catch (error) {
-      // Fallback to the old method if the new API is not available or fails
-      console.warn('Approximate count API failed, falling back to pagination method:', error.message);
-      return this.getTotalJiraCountFallback(jql);
-    }
-  }
+    const response: JiraApiApproximateCountResponse = await postJson(approximateCountUrl, this.config.connection.auth, requestBody);
 
-  private async getTotalJiraCountFallback(jql: string): Promise<number> {
-    let metadataQueryUrl: string = this.getJiraFirstIssuesQueryUrl(jql, 50);
-    let metadata: JiraApiIssueQueryResponse = await getJson(metadataQueryUrl, this.config.connection.auth);
-    let nextPageToken: string = metadata.nextPageToken;
-    let totalIssues: number = metadata.issues.length;
-
-    while (!metadata.isLast) {
-      metadataQueryUrl = this.getJiraIssuesQueryUrl(jql, nextPageToken, 50);
-      metadata = await getJson(metadataQueryUrl, this.config.connection.auth);
-      totalIssues += metadata.issues.length;
-      nextPageToken = metadata.nextPageToken;
-    }
-    
-    return totalIssues;
-  }  
+    return response.count;
+   
+  } 
   
   private async getIssuesFirstFromJiraWithMetadata(jql: string, batchSize: number): Promise<JiraApiIssueQueryResponse> {
     const queryUrl = this.getJiraFirstIssuesQueryUrl(jql, batchSize);

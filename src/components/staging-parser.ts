@@ -93,6 +93,7 @@ const getStagingDates = (issue: JiraApiIssue, workflow: Workflow): string[] => {
   }
   stageBins = populateStages(issue, stageMap, stageBins);
   const stagingDates = filterAndFlattenStagingDates(stageBins);
+
   return stagingDates;
 };
 
