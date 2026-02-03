@@ -77,12 +77,12 @@ const buildJQL = (options: JQLOptions): string => {
 };
 
 const buildFirstJiraSearchQueryUrl = ({ apiRootUrl, batchSize, jql}: QueryBuilderOptions): string => {
-  const query = `${buildApiUrl(apiRootUrl)}/search/jql?jql=${encodeURIComponent(jql)}&maxResults=${batchSize}&fields=*all&expand=changelog`;
+  const query = `${buildApiUrl(apiRootUrl)}/search/jql?jql=${encodeURIComponent(jql)}&maxResults=${batchSize}&fields=*all&expand=names,changelog`;
   return query;
 };
 
 const buildJiraSearchQueryUrl = ({ apiRootUrl, nextPageToken, batchSize, jql}: QueryBuilderOptions): string => {
-  const query = `${buildApiUrl(apiRootUrl)}/search/jql?jql=${encodeURIComponent(jql)}&nextPageToken=${nextPageToken}&maxResults=${batchSize}&fields=*all&expand=changelog`;
+  const query = `${buildApiUrl(apiRootUrl)}/search/jql?jql=${encodeURIComponent(jql)}&nextPageToken=${nextPageToken}&maxResults=${batchSize}&fields=*all&expand=names,changelog`;
   return query;
 };
 
